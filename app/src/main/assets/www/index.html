@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Desi Track Rush</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<section id="loading" class="screen solid center">
+  <h1 class="logo">DESI<br><span>TRACK RUSH</span></h1>
+  <div class="bar"><i id="loadBar"></i></div>
+</section>
+
+<header id="topbar" class="hidden">
+  <div class="chips">
+    <b class="chip">🪙 <span data-bind="coins">0</span></b>
+    <b class="chip">🔑 <span data-bind="keys">0</span></b>
+  </div>
+  <div class="toggles">
+    <button data-toggle="music" aria-label="Music">🎵</button>
+    <button data-toggle="sound" aria-label="Sound">🔊</button>
+    <button data-toggle="vibration" aria-label="Vibration">📳</button>
+  </div>
+</header>
+
+<section id="menu" class="screen hidden">
+  <h1 class="logo small">DESI <span>TRACK RUSH</span></h1>
+  <button class="adfree" data-act="buy"><strong>GO AD-FREE — ₹250</strong><small>One-time • No banner or pop-up ads • All characters forever</small></button>
+  <div class="owned">⭐ AD-FREE • All characters unlocked</div>
+  <button class="testreset hidden" data-act="resetbuy">TEST MODE: reset purchase</button>
+  <div class="hero"><img id="heroImg" alt=""></div>
+  <div class="heroName"><b id="heroName"></b><small id="heroTag"></small></div>
+  <div class="best">Best: <span data-bind="best">0</span></div>
+  <button class="btn play" data-act="play">▶ PLAY</button>
+  <div class="row">
+    <button class="btn purple" data-act="spin">🎡 Spin &amp; Win</button>
+    <button class="btn green" data-act="daily"><span data-daily></span></button>
+  </div>
+  <button class="btn blue" data-act="shop">👕 Characters</button>
+</section>
+
+<section id="shop" class="screen solid hidden">
+  <div class="shopHead"><button class="back" data-act="menu">‹ Back</button><h2>CHARACTERS</h2></div>
+  <button class="adfree" data-act="buy"><strong>GO AD-FREE — ₹250</strong><small>One-time • Unlocks all 5 characters forever</small></button>
+  <div class="owned">⭐ AD-FREE • All characters unlocked</div>
+  <button class="btn green slim" data-act="daily"><span data-daily></span></button>
+  <div id="cards" class="grid"></div>
+</section>
+
+<section id="vs" class="screen solid center hidden">
+  <h2 id="vsTitle"></h2>
+  <div class="vsRow">
+    <figure><img id="vsPlayer" alt=""><figcaption id="vsPlayerName"></figcaption></figure>
+    <div class="vsMark">VS</div>
+    <figure><div id="vsChasers"></div><figcaption id="vsChaserName"></figcaption></figure>
+  </div>
+  <p>Swipe to move • Up jump • Down roll • Double-tap hoverboard</p>
+</section>
+
+<section id="hud" class="screen hidden">
+  <div class="hudTop">
+    <button class="round" data-act="pause" aria-label="Pause">⏸</button>
+    <div class="badge"><img id="hudAvatar" alt=""></div>
+    <div class="score"><b id="hudScore">0</b><span>🪙 <i id="hudCoins">0</i></span></div>
+  </div>
+  <div id="hudDanger" class="danger"><div id="hudChasers"></div><span>CHASING!</span></div>
+  <div id="hudPowers"></div>
+  <button id="hudBoard" class="boardBtn">🛹<small></small></button>
+  <div id="toast"></div>
+</section>
+
+<section id="pause" class="screen modal hidden">
+  <div class="panel">
+    <h2>PAUSED</h2>
+    <button class="btn play" data-act="resume">▶ Resume</button>
+    <button class="btn blue" data-act="quit">Main Menu</button>
+  </div>
+</section>
+
+<section id="revive" class="screen modal hidden">
+  <div class="panel">
+    <h2 class="red">SAVE ME!</h2>
+    <div id="reviveCount" class="count">5</div>
+    <button class="btn green" data-act="reviveAd">📺 Watch Ad to Revive</button>
+    <button class="btn blue" data-act="reviveKey">🔑 Use 1 Key (<span data-bind="keys">0</span>)</button>
+    <button class="link" data-act="giveUp">No thanks</button>
+  </div>
+</section>
+
+<section id="over" class="screen modal hidden">
+  <div class="panel">
+    <h2 class="red">BUSTED!</h2>
+    <p id="overLine"></p>
+    <div id="overScene"></div>
+    <div class="stats">
+      <div><small>SCORE</small><b id="overScore">0</b></div>
+      <div><small>COINS</small><b id="overCoins">0</b></div>
+      <div><small>BEST</small><b data-bind="best">0</b></div>
+    </div>
+    <button class="btn play" data-act="again">↻ Run Again</button>
+    <button class="btn blue" data-act="menu">Main Menu</button>
+  </div>
+</section>
+
+<section id="spin" class="screen modal hidden">
+  <div class="panel">
+    <h2>SPIN &amp; WIN</h2>
+    <div class="wheelWrap"><div class="pointer"></div><canvas id="wheel" width="600" height="600"></canvas></div>
+    <div id="spinResult">Win 10 to 100 coins!</div>
+    <button class="btn purple" id="spinBtn" data-act="doSpin">📺 Watch Ad to Spin</button>
+    <button class="link" id="spinClose" data-act="closeSpin">Close</button>
+  </div>
+</section>
+
+<section id="sim" class="screen modal hidden">
+  <div class="panel">
+    <p id="simText"></p>
+    <button class="btn green" id="simOk"></button>
+    <button class="link" id="simCancel">Cancel</button>
+  </div>
+</section>
+
+<script src="three.min.js"></script>
+<script src="characters.js"></script>
+<script src="assets.js"></script>
+<script src="platform.js"></script>
+<script src="audio.js"></script>
+<script src="models.js"></script>
+<script src="world.js"></script>
+<script src="game.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
