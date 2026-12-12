@@ -67,7 +67,27 @@
     return c.toDataURL('image/png');
   }
 
-  /** Returns { full, head } data URLs for a loaded character image. */
+  /** Square face crop (hairline to chin) with a soft oval edge, used as the 3D head's face. */
+  function faceCanvas(source, x, y, side) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const g = c.getContext('2d');
+    g.drawImage(source, x, y, side, side, 0, 0, 256, 256);
+    g.globalCompositeOperation = 'destination-in';
+    g.save();
+    g.translate(128, 128);
+    g.scale(0.92, 1);
+    const grad = g.createRadialGradient(0, 0, 0, 0, 0, 128);
+    grad.addColorStop(0, '#fff');
+    grad.addColorStop(0.8, '#fff');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(-140, -140, 280, 280);
+    g.restore();
+    return c;
+  }
+
+  /** Returns { full, head, face }: data URLs for the portraits and a canvas for the 3D face. */
   function processCharacterImage(img, holes) {
     const c = document.createElement('canvas');
     const w = c.width = img.naturalWidth;
@@ -88,7 +108,9 @@
     const crown = bounds(pixels.data, w, h, body.y, body.y + Math.round(body.h * 0.1));
     const cx = crown.x + crown.w / 2;
     const head = crop(c, { x: cx - side / 2, y: body.y, w: side, h: side }, 220, 220);
-    return { full, head };
+    const fs = Math.round(body.h * 0.13);
+    const face = faceCanvas(c, Math.round(cx - fs / 2), body.y + Math.round(body.h * 0.012), fs);
+    return { full, head, face };
   }
 
   const hex = (n) => '#' + n.toString(16).padStart(6, '0');
@@ -132,20 +154,23 @@
       try { img = await loadImage(src); } catch (e) { continue; }
       try { return processCharacterImage(img, def.holes); } catch (e) {
         console.warn('Could not process ' + src, e);
-        return { full: src, head: src };
+        return { full: src, head: src, face: null };
       }
     }
     const svg = fallbackSvg(def);
-    return { full: svg, head: svg };
+    return { full: svg, head: svg, face: null };
   }
 
   window.CharacterArt = {
     images: {},
+    faces: {},
     processCharacterImage,
     async loadAll(onProgress) {
       let done = 0;
       for (const def of window.CHARACTERS) {
-        this.images[def.id] = await loadCharacter(def);
+        const art = await loadCharacter(def);
+        this.images[def.id] = { full: art.full, head: art.head };
+        this.faces[def.id] = art.face;
         onProgress(++done / window.CHARACTERS.length);
       }
     }

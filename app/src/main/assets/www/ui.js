@@ -20,6 +20,7 @@
     if (name === 'spin') visible.add('menu');
     SCREENS.forEach((s) => $(s).classList.toggle('hidden', !visible.has(s)));
     $('topbar').classList.toggle('hidden', !['menu', 'shop', 'spin'].includes(name));
+    if (name === 'menu') Game.idle(Store.selected());
     Platform.banner(['menu', 'shop', 'over', 'spin'].includes(name));
     refresh();
   }
@@ -167,7 +168,6 @@
     Store.refresh();
     const def = Store.selected();
     const chase = hunters(def);
-    Game.idle();
     $('vsTitle').textContent = def.isPolice ? 'REVERSE CHASE!' : 'CATCH ME IF YOU CAN!';
     $('vsPlayer').src = img(def.id).full;
     $('vsPlayerName').textContent = def.name;
@@ -176,16 +176,12 @@
     $('vsChaserName').textContent = chase.length > 1 ? 'The Creator Squad' : chase[0].name;
     $('hudAvatar').src = img(def.id).head;
     fillImages($('hudChasers'), chase, 'head');
-    show('vs');
-    clearTimeout(vsTimer);
-    vsTimer = setTimeout(go, 2400);
-  }
-
-  function go() {
-    clearTimeout(vsTimer);
-    if (screen !== 'vs') return;
-    Game.start(Store.selected());
+    // The chase cutscene plays straight away; the VS banner just flashes over its first moments.
+    Game.start(def);
     show('hud');
+    $('vs').classList.remove('hidden');
+    clearTimeout(vsTimer);
+    vsTimer = setTimeout(() => $('vs').classList.add('hidden'), 1800);
     Sfx.play('whistle');
   }
 
@@ -341,7 +337,7 @@
     play: startRun,
     again: startRun,
     shop() { renderShop(); show('shop'); },
-    menu() { Store.refresh(); Game.idle(); show('menu'); },
+    menu() { Store.refresh(); show('menu'); },
     buy: () => Platform.purchaseAdFree(),
     resetbuy: () => Platform.resetTestPurchase(),
     async daily() {
@@ -392,7 +388,6 @@
       if (el && !el.disabled) { Sfx.play('click'); actions[el.dataset.act](); }
     });
     document.addEventListener('pointerdown', () => Sfx.unlock());
-    $('vs').addEventListener('click', go);
     $('hudBoard').addEventListener('click', () => Game.action('board'));
 
     // Swipes fire as soon as the finger travels far enough, not on release.
@@ -434,7 +429,6 @@
     else if (screen === 'pause') actions.resume();
     else if (screen === 'shop' || screen === 'over') actions.menu();
     else if (screen === 'spin') actions.closeSpin();
-    else if (screen === 'vs') { clearTimeout(vsTimer); actions.menu(); }
     else return screen !== 'menu';
     return true;
   };

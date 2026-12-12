@@ -10,8 +10,12 @@
   const BOARD_COOLDOWN = 25;
   const DURATIONS = { magnet: 10, jetpack: 7, sneakers: 10, double: 12 };
   const TRAINS = { icf: true, rajdhani: true, local: true };
+  const CUT = 0.95;          // start-of-run chase cutscene length (seconds)
+  const SWING = 0.9;         // camera swing length for the start and the caught close-up
+  const HOLD = 0.5;          // how long the caught close-up is held before the modal slides in
+  const STUMBLE_LOOK = 0.85;
 
-  let renderer, scene, camera, player = null, chasers = [], boardMesh, packMesh;
+  let renderer, scene, camera, player = null, chasers = [], boardMesh, packMesh, handCam = null, baseFov = 70;
   let entities = [];
   const events = {};
   const rand = (n) => Math.floor(Math.random() * n);
@@ -24,7 +28,8 @@
       time: 0, speed: 16, distance: 0, score: 0, coins: 0, lane: 1, prevLane: 1, x: 0, y: 0, vy: 0,
       grounded: true, roll: 0, rollQueued: false, invincible: 0, intro: 4, danger: 0, whistle: 0,
       timers: { magnet: 0, jetpack: 0, sneakers: 0, double: 0 }, board: 0, boardCooldown: 0,
-      spawnZ: -45, segment: 0, history: [], nextPower: 5, crashTime: 0, revives: 0, hornAt: 0
+      spawnZ: -45, segment: 0, history: [], nextPower: 5, crashTime: 0, revives: 0, hornAt: 0,
+      cut: CUT, look: 0, detailOn: null
     });
     entities.forEach((e) => window.World.release(e.obj));
     entities = [];
@@ -120,7 +125,22 @@
       return r;
     });
     scene.add(player.root);
-    chasers.forEach((r, i) => r.root.position.set(squadOffset(i)[0], 0, 3));
+    S.police = !!def.isPolice;
+    S.detailOn = null;
+    S.layout = window.Stage.layout(def);
+    player.root.position.set(0, 0, 0);
+    player.root.rotation.y = S.layout.player.yaw;
+    chasers.forEach((r, i) => {
+      const h = S.layout.hunters[i] || S.layout.hunters[0];
+      r.root.position.set(h.x, 0, h.z);
+      r.root.rotation.y = h.yaw;
+    });
+    handCam = null;
+    if (def.isPolice && chasers.length) {
+      handCam = window.Stage.makeHandCam();
+      chasers[0].arms[0].hand.add(handCam);
+    }
+    window.Stage.show(def);
   }
 
   function squadOffset(i) {
@@ -184,6 +204,8 @@
     if (S.board > 0) { absorb(); return; }
     S.mode = 'crashed';
     S.crashTime = 0;
+    S.look = 0;
+    cameraGo('caught', SWING);
     window.Sfx.play('thud');
     window.Sfx.play('whistle');
     window.Platform.vibrate(350);
@@ -195,6 +217,7 @@
     if (S.danger > 0) { crash(); return; }
     S.danger = 6;
     S.invincible = 0.6;
+    S.look = STUMBLE_LOOK;
     window.Sfx.play('thud');
     window.Sfx.play('whistle');
     window.Platform.vibrate(150);
@@ -308,9 +331,11 @@
     } else {
       S.boardCooldown = Math.max(0, S.boardCooldown - dt);
     }
-    for (const k of ['invincible', 'intro', 'danger', 'roll']) S[k] = Math.max(0, S[k] - dt);
+    for (const k of ['invincible', 'intro', 'danger', 'roll', 'look']) S[k] = Math.max(0, S[k] - dt);
 
     window.World.scroll(step);
+    window.Stage.scroll(step);
+    S.cut += dt;
     S.spawnZ += step;
     while (S.spawnZ > FAR) {
       spawnSegment(S.spawnZ);
@@ -352,57 +377,174 @@
     }
   }
 
+  const ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+  const lerp = (a, b, k) => a + (b - a) * k;
+
+  /** 0..1 strength of the over-the-shoulder look during a stumble. */
+  function lookEnv() {
+    if (S.look <= 0) return 0;
+    return Math.max(0, Math.min(1, (STUMBLE_LOOK - S.look) / 0.12, S.look / 0.2));
+  }
+
+  function chaseTarget(i) {
+    const [ox, oz] = squadOffset(i);
+    const close = S.intro > 0 || S.danger > 0;
+    // On a stumble the chasers lunge close but swing wide, so the runner's face stays in view.
+    if (S.look > 0) {
+      const e = lookEnv();
+      const wide = chasers.length === 1 ? 1.15 : 0.75;
+      const side = ox === 0 ? 1 : Math.sign(ox);
+      return [S.x * 0.9 + ox + side * wide * e, lerp(close ? 2.2 : 5.2, 1.9, e) + oz * 0.5];
+    }
+    return [S.x * 0.9 + ox, (close ? 2.2 : 5.2) + oz];
+  }
+
   function animate(dt, t) {
+    if (!player) return;
     const idle = S.mode === 'idle';
     const caught = S.mode === 'crashed' || S.mode === 'over';
-    if (!player) return;
-    player.root.visible = !idle && (S.invincible <= 0 || Math.floor(t * 12) % 2 === 0);
+    const L = S.layout;
+    const cutting = S.mode === 'running' && S.cut < CUT;
+    const e = cutting ? ease(S.cut / CUT) : 1;
+
+    // The runner.
+    player.root.visible = idle || caught || S.invincible <= 0 || Math.floor(t * 12) % 2 === 0;
     player.root.position.set(S.x, S.y, 0);
-    player.root.rotation.y = 0;
+    player.root.rotation.y = idle ? L.player.yaw : cutting ? L.player.yaw * (1 - e) : 0;
     const flying = S.timers.jetpack > 0;
-    const pose = caught ? 'fall' : flying ? 'fly' : S.roll > 0 ? 'roll' : !S.grounded ? 'jump' : S.board > 0 ? 'board' : 'run';
+    let pose;
+    let look = 0;
+    if (idle) pose = S.police ? 'patrol' : 'talk';
+    else if (caught) pose = 'scared';
+    else if (flying) pose = 'fly';
+    else if (S.roll > 0) pose = 'roll';
+    else if (!S.grounded) pose = 'jump';
+    else if (S.board > 0) pose = 'board';
+    else if (cutting && S.cut < 0.42) { pose = 'startle'; look = Math.sin(Math.PI * S.cut / 0.42); }
+    else pose = 'run';
+    if (S.look > 0 && !caught) {
+      look = Math.max(look, lookEnv());
+    }
+    player.look = look;
     window.Runners.animate(player, pose, t, dt);
-    player.shadow.visible = S.grounded;
+    player.shadow.visible = S.grounded || idle;
 
     boardMesh.visible = !idle && S.board > 0;
     boardMesh.position.set(S.x, S.y + 0.14, 0);
     packMesh.visible = flying;
     packMesh.position.set(S.x, S.y + 1.35, 0.55);
 
-    const close = S.intro > 0 || S.danger > 0;
+    // Far chasers drop their tiny details while running to save draw calls.
+    const detail = idle || caught;
+    if (S.detailOn !== detail) {
+      S.detailOn = detail;
+      chasers.forEach((r) => window.Runners.setDetail(r, detail));
+    }
+    if (handCam) handCam.visible = idle;
+
     chasers.forEach((r, i) => {
-      const [ox, oz] = squadOffset(i);
       const p = r.root.position;
-      r.root.visible = !idle;
-      let tx, tz, ty = 0;
-      if (caught) {
-        // Surround the runner.
-        const n = chasers.length;
-        const a = n === 1 ? 0.5 : -1.9 + i * (3.8 / (n - 1));
-        tx = S.x + Math.sin(a) * 1.7;
-        tz = Math.cos(a) * 1.7 - 0.2;
-        ty = S.y;
-      } else {
-        tx = S.x * 0.9 + ox;
-        tz = (close ? 2.2 : 5.2) + oz;
+      const h = L.hunters[i] || L.hunters[0];
+      r.root.visible = !idle || S.police;
+      r.look = 0;
+      let tx, tz, ty = 0, yaw = 0, k = Math.min(1, dt * 3);
+      let cpose = r.def.isPolice ? 'catch' : 'run';
+      if (idle) {
+        p.set(h.x, 0, h.z);
+        r.root.rotation.y = h.yaw;
+        window.Runners.animate(r, 'peek', t + i * 0.7, dt);
+        return;
       }
-      const k = Math.min(1, dt * (caught ? 6 : 3));
-      p.x += (tx - p.x) * k;
-      p.z += (tz - p.z) * k;
-      p.y += (ty - p.y) * k;
-      r.root.rotation.y = caught ? Math.atan2(p.x - S.x, p.z) : 0;
-      window.Runners.animate(r, r.def.isPolice || caught ? 'catch' : 'run', t + i * 0.17, dt);
+      if (caught) {
+        cpose = 'cheer';
+        k = Math.min(1, dt * 7);
+        ty = S.y;
+        if (chasers.length === 1) {
+          tx = S.x + 1.0;
+          tz = 0.6;
+          yaw = 0.15;
+        } else {
+          const a = -1.3 + i * (2.6 / (chasers.length - 1));
+          tx = S.x + Math.sin(a) * 1.5;
+          tz = Math.cos(a) * 1.5 + 0.5;
+          yaw = Math.atan2(tx - S.x, tz) * 0.45;
+        }
+      } else {
+        [tx, tz] = chaseTarget(i);
+        if (S.look > 0) cpose = 'catch';
+      }
+      if (cutting) {
+        p.x = lerp(h.x, tx, e);
+        p.z = lerp(h.z, tz, e);
+        p.y = 0;
+        r.root.rotation.y = lerp(h.yaw, 0, e);
+      } else {
+        p.x += (tx - p.x) * k;
+        p.z += (tz - p.z) * k;
+        p.y += (ty - p.y) * k;
+        r.root.rotation.y += (yaw - r.root.rotation.y) * k;
+      }
+      window.Runners.animate(r, cpose, t + i * 0.17, dt);
     });
   }
 
+  /* ---------- camera: orbit poses blended with a smooth ease ---------- */
+  const cam = { to: 'idle', from: null, last: null, t: 1, dur: SWING, chaseX: 0, chaseY: 5.7, side: 1 };
+
+  function poseFor(mode) {
+    if (mode === 'idle') {
+      const c = S.layout.cam;
+      return { th: c.th, R: c.R, h: c.h, lx: c.lx, ly: c.ly, lz: c.lz, fov: c.fov };
+    }
+    if (mode === 'caught') {
+      const squad = chasers.length > 1;
+      return {
+        th: cam.side * (Math.PI - 0.3), R: squad ? 7.8 : 5.2, h: squad ? 2.6 : 2.3,
+        lx: S.x + (squad ? 0 : 0.5), ly: squad ? 1.2 : 1.3, lz: 0.3, fov: squad ? 54 : 50
+      };
+    }
+    const dx = cam.chaseX - S.x;
+    return {
+      th: Math.atan2(dx, 8), R: Math.hypot(dx, 8), h: cam.chaseY,
+      lx: cam.chaseX * 0.8, ly: cam.chaseY - 4.3, lz: -9, fov: baseFov
+    };
+  }
+
+  function cameraGo(mode, dur) {
+    // Swing round the side with the most room, away from the roadside scenery.
+    if (mode === 'caught') cam.side = S.x > 0.5 ? -1 : 1;
+    cam.from = cam.last;
+    cam.to = mode;
+    cam.t = cam.from && dur > 0 ? 0 : 1;
+    cam.dur = dur || SWING;
+  }
+
   function updateCamera(dt) {
+    // Chase camera follows the runner with the same smoothing as before.
     const k = Math.min(1, dt * 6);
-    const tx = S.x * 0.55;
-    const ty = 5.7 + S.y * 0.75;
-    camera.position.x += (tx - camera.position.x) * k;
-    camera.position.y += (ty - camera.position.y) * k;
-    camera.position.z = 8;
-    camera.lookAt(camera.position.x * 0.8, camera.position.y - 4.3, -9);
+    cam.chaseX += (S.x * 0.55 - cam.chaseX) * k;
+    cam.chaseY += (5.7 + S.y * 0.75 - lookEnv() * 1.3 - cam.chaseY) * k;
+
+    cam.t = Math.min(1, cam.t + dt / cam.dur);
+    const to = poseFor(cam.to);
+    let pose = to;
+    if (cam.t < 1 && cam.from) {
+      const e = ease(cam.t), f = cam.from;
+      // Take the short way round, and pull in mid-swing so the camera never cuts through roadside props.
+      let fth = f.th;
+      if (to.th - fth > Math.PI) fth += 2 * Math.PI; else if (to.th - fth < -Math.PI) fth -= 2 * Math.PI;
+      pose = {
+        th: lerp(fth, to.th, e), R: lerp(f.R, to.R, e) * (1 - 0.35 * Math.sin(Math.PI * e)), h: lerp(f.h, to.h, e),
+        lx: lerp(f.lx, to.lx, e), ly: lerp(f.ly, to.ly, e), lz: lerp(f.lz, to.lz, e), fov: lerp(f.fov, to.fov, e)
+      };
+    }
+    cam.last = pose;
+    camera.position.set(S.x + pose.R * Math.sin(pose.th), pose.h, pose.R * Math.cos(pose.th));
+    camera.lookAt(pose.lx, pose.ly, pose.lz);
+    if (Math.abs(camera.fov - pose.fov) > 0.01) {
+      camera.fov = pose.fov;
+      camera.updateProjectionMatrix();
+    }
   }
 
   let last = 0, clock = 0;
@@ -415,17 +557,15 @@
   }
 
   function advance(dt) {
-    if (S.mode === 'paused') return;
+    if (S.mode === 'paused' || !player) return;
     clock += dt;
     if (S.mode === 'running') {
       update(dt);
       events.hud(S);
-    } else if (S.mode === 'idle') {
-      window.World.scroll(dt * 6);
     } else if (S.mode === 'crashed') {
       S.crashTime += dt;
       S.y += (0 - S.y) * Math.min(1, dt * 8);
-      if (S.crashTime > 1.2) {
+      if (S.crashTime > SWING + HOLD) {
         S.mode = 'over';
         events.caught(S);
       }
@@ -440,7 +580,7 @@
     renderer.setSize(w, h);
     camera.aspect = w / h;
     // Keep all three lanes on screen on tall, narrow phones.
-    camera.fov = clamp(2 * Math.atan(Math.tan(22 * Math.PI / 180) / camera.aspect) * 180 / Math.PI, 55, 84);
+    baseFov = clamp(2 * Math.atan(Math.tan(22 * Math.PI / 180) / camera.aspect) * 180 / Math.PI, 55, 84);
     camera.updateProjectionMatrix();
   }
 
@@ -457,7 +597,12 @@
     const sun = new T.DirectionalLight(0xffffff, 0.55);
     sun.position.set(6, 12, 8);
     scene.add(sun);
+    // Soft light from the front so faces are lit in the menu and caught close-ups.
+    const fill = new T.DirectionalLight(0xffffff, 0.4);
+    fill.position.set(-3, 6, -9);
+    scene.add(fill);
     window.World.build(scene);
+    window.Stage.build(scene);
 
     boardMesh = new T.Group();
     boardMesh.add(new T.Mesh(new T.BoxGeometry(1.1, 0.12, 1.7), new T.MeshLambertMaterial({ color: 0xff8f1f })));
@@ -487,12 +632,22 @@
     action,
     state: S,
     BOARD_TIME,
+    /** Begins a run with the chase cutscene: the camera swoops from the menu view to behind the runner. */
     start(def) {
       reset();
       setCharacters(def);
       S.characterId = def.id;
       S.banked = false;
+      S.idleId = null;
+      S.cut = 0;
       S.mode = 'running';
+      cam.last = null;
+      cam.chaseX = 0;
+      cam.chaseY = 5.7;
+      cam.to = 'idle';
+      cam.t = 1;
+      updateCamera(0.0001);
+      cameraGo('chase', SWING);
     },
     pause() { if (S.mode === 'running') { S.mode = 'paused'; return true; } return false; },
     resume() { if (S.mode === 'paused') S.mode = 'running'; },
@@ -507,11 +662,23 @@
       S.grounded = true;
       S.x = (S.lane - 1) * LANE;
       S.prevLane = S.lane;
-      chasers.forEach((r) => { r.root.position.z = 6; });
+      S.look = 0;
+      S.cut = CUT;
+      chasers.forEach((r) => { r.root.position.set(S.x * 0.9, 0, 6); r.root.rotation.y = 0; });
       S.mode = 'running';
+      cameraGo('chase', SWING);
     },
-    idle() { reset(); S.mode = 'idle'; },
+    /** Menu scene: the selected character on the track, with the camera in front. */
+    idle(def) {
+      if (S.mode === 'idle' && S.idleId === def.id) return;
+      const first = !cam.last;
+      reset();
+      setCharacters(def);
+      S.idleId = def.id;
+      S.mode = 'idle';
+      cameraGo('idle', first ? 0 : SWING);
+    },
     /* Test hooks: step the simulation without waiting for animation frames. */
-    debug: { advance, crash, stumble, entities: () => entities, spawn, chasers: () => chasers.map((r) => r.def.id) }
+    debug: { advance, crash, stumble, cam: () => cam,  entities: () => entities, spawn, chasers: () => chasers.map((r) => r.def.id) }
   };
 })();
