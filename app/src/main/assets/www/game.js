@@ -136,9 +136,10 @@
       r.root.rotation.y = h.yaw;
     });
     handCam = null;
-    if (def.isPolice && chasers.length) {
+    const camCarrier = chasers.find((r) => !r.fbx);
+    if (def.isPolice && camCarrier) {
       handCam = window.Stage.makeHandCam();
-      chasers[0].arms[0].hand.add(handCam);
+      camCarrier.arms[0].hand.add(handCam);
     }
     window.Stage.show(def);
   }
@@ -426,6 +427,8 @@
       look = Math.max(look, lookEnv());
     }
     player.look = look;
+    player.magnet = S.timers.magnet > 0;
+    player.speedScale = S.speed / 16;
     window.Runners.animate(player, pose, t, dt);
     player.shadow.visible = S.grounded || idle;
 
@@ -484,6 +487,7 @@
         p.y += (ty - p.y) * k;
         r.root.rotation.y += (yaw - r.root.rotation.y) * k;
       }
+      r.speedScale = S.speed / 16;
       window.Runners.animate(r, cpose, t + i * 0.17, dt);
     });
   }

@@ -469,7 +469,10 @@
       return;
     }
     drawWheel();
-    await CharacterArt.loadAll((p) => { $('loadBar').style.width = p * 100 + '%'; });
+    await CharacterArt.loadAll((p) => { $('loadBar').style.width = p * 50 + '%'; });
+    try {
+      if (window.ModelCharacterLoader) await ModelCharacterLoader.loadAll((p) => { $('loadBar').style.width = 50 + p * 50 + '%'; });
+    } catch (e) { console.warn('FBX characters unavailable, using procedural runners', e); }
     show('menu');
   })();
 })();

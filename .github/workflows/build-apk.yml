@@ -35,6 +35,19 @@ jobs:
           echo "three.min.js is $SIZE bytes"
           test "$SIZE" -gt 102400
 
+      - name: Download FBXLoader and fflate (r128, offline bundle)
+        run: |
+          W=app/src/main/assets/www
+          curl -fsSL https://unpkg.com/three@0.128.0/examples/js/libs/fflate.min.js -o "$W/fflate.min.js" \
+            || curl -fsSL https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/fflate.min.js -o "$W/fflate.min.js"
+          curl -fsSL https://unpkg.com/three@0.128.0/examples/js/loaders/FBXLoader.js -o "$W/FBXLoader.js" \
+            || curl -fsSL https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/FBXLoader.js -o "$W/FBXLoader.js"
+          for f in fflate.min.js FBXLoader.js; do
+            SIZE=$(stat -c%s "$W/$f")
+            echo "$f is $SIZE bytes"
+            test "$SIZE" -gt 5120
+          done
+
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
 

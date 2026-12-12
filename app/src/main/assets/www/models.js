@@ -180,6 +180,22 @@
     return p;
   }
 
+  /** Red and silver horseshoe magnet, held instead of the prop while the Magnet power-up is on. */
+  function buildMagnet() {
+    const g = new T.Group();
+    const arc = mesh(g, memo('magArc', () => new T.TorusGeometry(0.15, 0.05, 10, 20, Math.PI)), 0xd7263d, 0, 0.12, 0);
+    arc.rotation.z = 0;
+    [-0.15, 0.15].forEach((x) => {
+      mesh(g, cyl(0.05, 0.05, 0.12, 10), 0xd7263d, x, 0.06, 0);
+      mesh(g, cyl(0.052, 0.052, 0.07, 10), 0xdfe3ea, x, -0.015, 0);
+    });
+    g.rotation.z = Math.PI;
+    g.position.y = 0.2;
+    const holder = new T.Group();
+    holder.add(g);
+    return holder;
+  }
+
   function create(def) {
     const m = def.model;
     const fine = [];
@@ -259,6 +275,10 @@
       return { shoulder, elbow, hand };
     });
     const prop = buildProp(arms[1].hand, m);
+    const magnet = buildMagnet();
+    magnet.position.set(0, -0.02, -0.04);
+    magnet.visible = false;
+    arms[1].hand.add(magnet);
 
     // Legs and chunky sneakers.
     const legs = [-1, 1].map((side) => {
@@ -277,7 +297,7 @@
       memo('shadowM', () => new T.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.28, depthWrite: false })), 0, 0.17, 0);
     shadow.rotation.x = -Math.PI / 2;
 
-    return { def, root, body, hips, torso, head, arms, legs, shadow, prop, fine, look: 0 };
+    return { def, root, body, hips, torso, head, arms, legs, shadow, prop, magnetProp: magnet, fine, look: 0, magnet: false };
   }
 
   /** Small decorative parts are hidden on the far chasers while running to save draw calls. */
@@ -422,6 +442,8 @@
       rl.hip.rotation.x = 0.2;
     }
 
+    if (r.prop) r.prop.visible = !r.magnet;
+    r.magnetProp.visible = !!r.magnet;
     const k = r.look || 0;
     if (k > 0) {
       r.torso.rotation.y += k * 0.7;
@@ -431,5 +453,25 @@
     }
   }
 
-  window.Runners = { create, animate, setDetail };
+  const makeProp = (model) => {
+    const holder = new T.Group();
+    const p = buildProp(holder, model);
+    if (!p) return null;
+    holder.position.set(0, 0, 0);
+    return holder;
+  };
+
+  // FBX characters (when their files exist) take over from the procedural runner.
+  window.Runners = {
+    create(def) {
+      const fbx = window.ModelCharacterLoader && window.ModelCharacterLoader.create(def);
+      return fbx || create(def);
+    },
+    animate(r, pose, t, dt) {
+      if (r.fbx) window.ModelCharacterLoader.animate(r, pose, t, dt); else animate(r, pose, t);
+    },
+    setDetail,
+    makeProp,
+    makeMagnet: buildMagnet
+  };
 })();
