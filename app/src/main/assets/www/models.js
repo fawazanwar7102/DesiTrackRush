@@ -463,8 +463,8 @@
 
   // FBX characters (when their files exist) take over from the procedural runner.
   window.Runners = {
-    create(def) {
-      const fbx = window.ModelCharacterLoader && window.ModelCharacterLoader.create(def);
+    create(def, opts) {
+      const fbx = window.ModelCharacterLoader && window.ModelCharacterLoader.create(def, opts);
       return fbx || create(def);
     },
     animate(r, pose, t, dt) {

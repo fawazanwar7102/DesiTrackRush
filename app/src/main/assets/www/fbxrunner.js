@@ -17,6 +17,12 @@
   const TWIST_SIGN = 1;           // which way the head turns over the shoulder
   const TWIST = [['Spine1', 0.3], ['Spine2', 0.4], ['Neck', 0.6], ['Head', 0.9]];
   const sources = {};
+  const failed = {};              // ids whose files are missing: never retried
+  const pending = {};             // id -> Promise while a character is loading
+  const used = {};                // id -> last time it was needed (for eviction)
+  const MAX_KEPT = 3;             // characters kept in memory besides the ones in use
+  // Skins light enough to run as one of the four chasing creators. Heavier ones (Carry) chase procedurally.
+  const CHASER_OK = { biceps: 1, samay: 1, dhruv: 1, gaitonde: 1 };
   const QH = new T.Quaternion(), QR = new T.Quaternion();
   const TILT = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -0.3);
 
@@ -247,7 +253,9 @@
     group.traverse((o) => { if (o.isSkinnedMesh && !mesh) mesh = o; });
     if (!mesh) throw new Error('no skinned mesh');
 
-    if (!lite && mesh.geometry.attributes.position.count > MAX_VERTS) mesh.geometry = simplify(mesh.geometry, LITE_VERTS);
+    // Textured skins keep their UV islands intact; only untextured heavy skins are decimated.
+    const verts = mesh.geometry.attributes.position.count;
+    if (!lite && !mesh.geometry.attributes.uv && verts > MAX_VERTS) mesh.geometry = simplify(mesh.geometry, LITE_VERTS);
 
     // Texture if present, otherwise a painted outfit from vertex heights.
     let map = null;
@@ -256,11 +264,15 @@
     }
     let material;
     if (map && mesh.geometry.attributes.uv) {
+      map.flipY = true;
       material = new T.MeshPhongMaterial({ color: 0xffffff, map, shininess: 8, skinning: true });
     } else {
       paintVertices(mesh, def);
       material = new T.MeshPhongMaterial({ color: 0xffffff, vertexColors: true, shininess: 8, skinning: true });
     }
+    material.transparent = false;
+    material.opacity = 1;
+    material.side = T.FrontSide;
     mesh.material = material;
     group.traverse((o) => {
       if (o.isMesh || o.isSkinnedMesh) { o.visible = true; o.frustumCulled = false; }
@@ -277,7 +289,38 @@
     }));
 
     const { lo, hi } = measure(group, mesh, run);
-    sources[id] = { def, group, mesh, clips, scale: TARGET_HEIGHT / (hi - lo), ground: lo };
+    sources[id] = { def, group, mesh, clips, scale: TARGET_HEIGHT / (hi - lo), ground: lo, verts, map };
+  }
+
+  /** Loads (once) the FBX sets for these ids. Never rejects: a character that fails keeps its procedural runner. */
+  function ensure(ids) {
+    const defs = window.CHARACTERS;
+    return Promise.all([].concat(ids).map((id) => {
+      used[id] = Date.now();
+      if (sources[id]) return true;
+      if (failed[id]) return false;
+      if (!pending[id]) {
+        const def = defs.find((d) => d.id === id);
+        pending[id] = (def ? loadOne(def) : Promise.reject(new Error('unknown character')))
+          .then(() => true, () => { failed[id] = true; return false; })
+          .then((ok) => { delete pending[id]; return ok; });
+      }
+      return pending[id];
+    })).then((r) => r.every(Boolean));
+  }
+
+  /** Frees the least recently used characters that are not in `keep`. */
+  function trim(keep) {
+    const spare = Object.keys(sources).filter((id) => keep.indexOf(id) < 0).sort((a, b) => (used[b] || 0) - (used[a] || 0));
+    spare.slice(Math.max(0, MAX_KEPT - keep.length)).forEach((id) => {
+      const src = sources[id];
+      src.group.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) o.material.dispose();
+      });
+      if (src.map) src.map.dispose();
+      delete sources[id];
+    });
   }
 
   /* ---------------- instances ---------------- */
@@ -300,9 +343,10 @@
     return found;
   };
 
-  function create(def) {
+  function create(def, opts) {
     const src = sources[def.id];
     if (!src) return null;
+    if (opts && opts.chaser && !CHASER_OK[def.id]) return null;
     const root = new T.Group();
     const model = cloneSkinned(src.group);
     const spin = new T.Group();            // used by the synthesised roll
@@ -336,8 +380,9 @@
     if (hand && window.Runners && window.Runners.makeProp) {
       const ws = hand.getWorldScale(new T.Vector3()).x || 1;
       const mount = (obj) => { obj.scale.setScalar(0.75 / ws); obj.position.set(0, 0.07 / ws, 0); hand.add(obj); return obj; };
-      const held = window.Runners.makeProp(def.model);
-      if (held) fbx.held = mount(held);
+      // Carry has no prop in the procedural model; his FBX holds a small studio mic.
+      const held = window.Runners.makeProp(def.id === 'carry' ? Object.assign({}, def.model, { prop: 'mic' }) : def.model);
+      if (held) { fbx.held = mount(held); if (def.id === 'carry') held.scale.multiplyScalar(0.8); }
       fbx.magnet = mount(window.Runners.makeMagnet());
       fbx.magnet.visible = false;
       fbx.hand = hand;
@@ -414,18 +459,11 @@
     }
   }
 
-  async function loadAll(onProgress) {
-    const defs = window.CHARACTERS;
-    let done = 0;
-    for (const def of defs) {
-      try { await loadOne(def); } catch (e) { /* no FBX for this character: procedural runner is used */ }
-      if (onProgress) onProgress(++done / defs.length);
-    }
-  }
-
   window.ModelCharacterLoader = {
-    loadAll, create, animate,
+    ensure, trim, create, animate,
     has: (id) => !!sources[id],
+    failed: (id) => !!failed[id],
+    canChase: (id) => !!CHASER_OK[id],
     _tools: { simplify, exportLite, loadFbx }
   };
 })();

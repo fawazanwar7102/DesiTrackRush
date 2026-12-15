@@ -9,7 +9,9 @@
   const BOARD_TIME = 15;
   const BOARD_COOLDOWN = 25;
   const DURATIONS = { magnet: 10, jetpack: 7, sneakers: 10, double: 12 };
-  const TRAINS = { icf: true, rajdhani: true, local: true };
+  const TRAINS = { icf: true, rajdhani: true, vande: true, local: true };
+  const PLAYER_RADIUS = 0.5;
+  const CRASH_GAP = 0.45;    // a head-on crash stops the runner this far in front of the obstacle face
   const CUT = 0.95;          // start-of-run chase cutscene length (seconds)
   const SWING = 0.9;         // camera swing length for the start and the caught close-up
   const HOLD = 0.5;          // how long the caught close-up is held before the modal slides in
@@ -46,7 +48,7 @@
     return e;
   }
 
-  const trainKind = () => (Math.random() < 0.6 ? 'icf' : 'rajdhani');
+  const trainKind = () => { const r = Math.random(); return r < 0.45 ? 'icf' : r < 0.78 ? 'rajdhani' : 'vande'; };
 
   function coinLine(lane, z, count, heightAt) {
     for (let i = 0; i < count; i++) spawn('coin', lane, z - i * 2.4, { y: heightAt ? heightAt(i, count) : 1.0 });
@@ -120,7 +122,7 @@
     const hunters = window.CHARACTERS.filter((c) => !!c.isPolice !== !!def.isPolice);
     const squad = def.isPolice ? hunters : hunters.slice(0, 1);
     chasers = squad.map((c) => {
-      const r = window.Runners.create(c);
+      const r = window.Runners.create(c, { chaser: true });
       scene.add(r.root);
       return r;
     });
@@ -200,9 +202,20 @@
     events.toast('Hoverboard saved you!');
   }
 
-  function crash() {
+  /** Head-on: slides the world back so the obstacle face stops a clear gap in front of the runner (never inside it). */
+  function stopBefore(e) {
+    const gap = -(PLAYER_RADIUS + CRASH_GAP);
+    if (e && e.z > gap) {
+      const back = gap - e.z;
+      entities.forEach((o) => { o.z += back; o.prevZ += back; });
+      syncEntities();
+    }
+  }
+
+  function crash(e) {
     if (S.invincible > 0) return;
     if (S.board > 0) { absorb(); return; }
+    stopBefore(e);
     S.mode = 'crashed';
     S.crashTime = 0;
     S.look = 0;
@@ -215,7 +228,7 @@
   function stumble() {
     if (S.invincible > 0) return;
     if (S.board > 0) { absorb(); return; }
-    if (S.danger > 0) { crash(); return; }
+    if (S.danger > 0) { crash(null); return; }
     S.danger = 6;
     S.invincible = 0.6;
     S.look = STUMBLE_LOOK;
@@ -225,9 +238,53 @@
     events.toast(player.def.isPolice ? 'The creators are right behind you!' : 'Police is right behind you!');
   }
 
+  /* ---------- golden sparks when a coin is picked up ---------- */
+  const SPARKS = 72;
+  const sparks = { pts: null, pos: new Float32Array(SPARKS * 3), vel: new Float32Array(SPARKS * 3), life: new Float32Array(SPARKS), next: 0 };
+
+  function makeSparks() {
+    sparks.pos.fill(-999);
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.BufferAttribute(sparks.pos, 3));
+    const c = document.createElement('canvas');
+    c.width = c.height = 32;
+    const g = c.getContext('2d'), rad = g.createRadialGradient(16, 16, 1, 16, 16, 15);
+    rad.addColorStop(0, '#fff'); rad.addColorStop(0.4, '#ffd23a'); rad.addColorStop(1, 'rgba(255,170,0,0)');
+    g.fillStyle = rad; g.fillRect(0, 0, 32, 32);
+    const mat = new T.PointsMaterial({ map: new T.CanvasTexture(c), color: 0xffffff, size: 0.4, transparent: true, opacity: 0.95, depthWrite: false, blending: T.AdditiveBlending });
+    sparks.pts = new T.Points(geo, mat);
+    sparks.pts.frustumCulled = false;
+    scene.add(sparks.pts);
+  }
+
+  function burst(x, y, z) {
+    for (let n = 0; n < 9; n++) {
+      const i = sparks.next++ % SPARKS, a = Math.random() * 6.283, sp = 2 + Math.random() * 3;
+      sparks.pos.set([x, y, z], i * 3);
+      sparks.vel.set([Math.cos(a) * sp, 2 + Math.random() * 3.5, Math.sin(a) * sp * 0.6], i * 3);
+      sparks.life[i] = 0.35 + Math.random() * 0.25;
+    }
+  }
+
+  function updateSparks(dt) {
+    if (!sparks.pts) return;
+    const p = sparks.pos, v = sparks.vel;
+    for (let i = 0; i < SPARKS; i++) {
+      if (sparks.life[i] <= 0) continue;
+      sparks.life[i] -= dt;
+      if (sparks.life[i] <= 0) { p[i * 3 + 1] = -999; continue; }
+      v[i * 3 + 1] -= 11 * dt;
+      p[i * 3] += v[i * 3] * dt;
+      p[i * 3 + 1] += v[i * 3 + 1] * dt;
+      p[i * 3 + 2] += v[i * 3 + 2] * dt + (S.mode === 'running' ? S.speed * dt : 0);   // drift with the track
+    }
+    sparks.pts.geometry.attributes.position.needsUpdate = true;
+  }
+
   function collect(e) {
     if (e.type === 'coin') {
       S.coins += 1;
+      burst(e.x, e.y, e.z);
       window.Sfx.play('coin');
       return;
     }
@@ -284,7 +341,7 @@
           else if (!flying && S.invincible <= 0) {
             // Entering from the side only bumps you back; head-on is a crash.
             if (alreadyAlongside && S.lane !== S.prevLane) { S.lane = S.prevLane; stumble(); }
-            else crash();
+            else crash(e);
           }
         } else if (e.type === 'ramp') {
           const surface = clamp(e.z / e.len, 0, 1) * ROOF;
@@ -292,9 +349,9 @@
           else if (!flying && S.invincible <= 0 && S.lane !== S.prevLane) { S.lane = S.prevLane; stumble(); }
         } else if (!flying && S.invincible <= 0) {
           if (e.type === 'low' && S.y < 0.9) {
-            if (S.y > 0.55) stumble(); else crash();
+            if (S.y > 0.55) stumble(); else crash(e);
           } else if (e.type === 'high' && S.roll <= 0 && S.y < 2.3) {
-            crash();
+            crash(e);
           }
         }
         if (S.mode !== 'running') break;
@@ -401,6 +458,7 @@
   }
 
   function animate(dt, t) {
+    updateSparks(dt);
     if (!player) return;
     const idle = S.mode === 'idle';
     const caught = S.mode === 'crashed' || S.mode === 'over';
@@ -602,11 +660,16 @@
     sun.position.set(6, 12, 8);
     scene.add(sun);
     // Soft light from the front so faces are lit in the menu and caught close-ups.
-    const fill = new T.DirectionalLight(0xffffff, 0.4);
-    fill.position.set(-3, 6, -9);
-    scene.add(fill);
+    // The light rides on the camera, so whichever side the camera looks from, faces stay bright.
+    const fill = new T.DirectionalLight(0xffffff, 0.42);
+    fill.position.set(0.6, 1.2, 2);
+    fill.target.position.set(0, 0, -10);
+    camera.add(fill);
+    camera.add(fill.target);
+    scene.add(camera);
     window.World.build(scene);
     window.Stage.build(scene);
+    makeSparks();
 
     boardMesh = new T.Group();
     boardMesh.add(new T.Mesh(new T.BoxGeometry(1.1, 0.12, 1.7), new T.MeshLambertMaterial({ color: 0xff8f1f })));
@@ -673,8 +736,8 @@
       cameraGo('chase', SWING);
     },
     /** Menu scene: the selected character on the track, with the camera in front. */
-    idle(def) {
-      if (S.mode === 'idle' && S.idleId === def.id) return;
+    idle(def, force) {
+      if (!force && S.mode === 'idle' && S.idleId === def.id) return;
       const first = !cam.last;
       reset();
       setCharacters(def);

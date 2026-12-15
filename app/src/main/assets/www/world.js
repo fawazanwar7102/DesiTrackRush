@@ -3,7 +3,12 @@
   'use strict';
   const T = THREE;
   const LANE = 2.4;
-  const ROOF = 3.0;
+  // One set of train dimensions drives both the mesh below and the collision logic in game.js (ROOF is the roof top).
+  const TRAIN_WIDTH = 2.1;
+  const TRAIN_HEIGHT = 3.0;
+  const ROOF = TRAIN_HEIGHT;
+  const BODY_BOTTOM = 0.5;
+  const ROOF_PLATE = 0.1;
 
   const shared = {};
   const once = (key, make) => shared[key] || (shared[key] = make());
@@ -44,6 +49,7 @@
   const LIVERY = {
     icf: { body: '#1f4f9c', band: '#ffd23f', window: '#bfe0ff', text: 'INDIAN RAILWAYS', textColor: '#10264f', roof: 0x7c8794 },
     rajdhani: { body: '#c0262c', band: '#d9dde3', window: '#25303f', text: 'RAJDHANI EXPRESS', textColor: '#a01b22', roof: 0xb9bec6 },
+    vande: { body: '#f1f3f6', band: '#1c3f94', window: '#26354d', text: 'VANDE BHARAT', textColor: '#ffffff', roof: 0xd5d9df, nose: '#ff9933' },
     local: { body: '#e9e3d0', band: '#7b2d8e', window: '#3c4a5c', text: 'MUMBAI LOCAL', textColor: '#ffffff', roof: 0x6d6d75 }
   };
 
@@ -67,7 +73,7 @@
 
   function endMaterial(kind) {
     const l = LIVERY[kind];
-    return textured('end' + kind, 128, 160, (g, w, h) => {
+    const map = texture('end' + kind, 128, 160, (g, w, h) => {
       g.fillStyle = kind === 'local' ? '#f4b400' : l.body;
       g.fillRect(0, 0, w, h);
       if (kind === 'local') {
@@ -81,24 +87,35 @@
         g.fillRect(0, 92, w, 26);
         [22, 106].forEach((x) => { g.fillStyle = '#fff8c4'; g.beginPath(); g.arc(x, 134, 10, 0, 7); g.fill(); });
       } else {
-        g.fillStyle = '#222a35';
-        g.fillRect(40, 24, 48, 120);
-        g.fillStyle = l.window;
-        g.fillRect(50, 38, 28, 34);
+        // Painted cab: dark windscreen, livery band, and two glowing headlights.
+        if (l.nose) { g.fillStyle = l.nose; g.fillRect(0, 150, w, 10); }
+        g.fillStyle = '#10151d';
+        g.fillRect(24, 20, 80, 62);
+        g.fillStyle = 'rgba(160,200,255,0.25)';
+        g.fillRect(28, 24, 34, 54);
         g.fillStyle = l.band;
-        g.fillRect(0, 92, 40, 24);
-        g.fillRect(88, 92, 40, 24);
-        [20, 108].forEach((x) => { g.fillStyle = '#ff3b30'; g.beginPath(); g.arc(x, 134, 7, 0, 7); g.fill(); });
+        g.fillRect(0, 92, w, 22);
+        [24, 104].forEach((x) => {
+          const glow = g.createRadialGradient(x, 134, 2, x, 134, 17);
+          glow.addColorStop(0, '#ffffff'); glow.addColorStop(0.35, '#fff1a0'); glow.addColorStop(1, 'rgba(255,220,90,0)');
+          g.fillStyle = glow;
+          g.beginPath(); g.arc(x, 134, 17, 0, 7); g.fill();
+          g.fillStyle = '#ffe66b';
+          g.beginPath(); g.arc(x, 134, 8, 0, 7); g.fill();
+        });
       }
     });
+    return once('endm' + kind, () => new T.MeshBasicMaterial({ map }));   // unlit, so the headlights stay bright
   }
 
   // All obstacle meshes start at z = 0 (the face nearest the runner) and extend towards -Z.
   function coach(group, kind, zStart, len) {
     const l = LIVERY[kind];
     const side = sideMaterial(kind), end = endMaterial(kind), roof = lambert(l.roof);
-    add(group, box(2.1, 2.4, len - 0.3), [side, side, roof, roof, end, end], 0, 1.72, zStart - len / 2);
-    add(group, box(1.7, 0.1, len - 1), roof, 0, 2.96, zStart - len / 2);
+    const bodyH = TRAIN_HEIGHT - ROOF_PLATE - BODY_BOTTOM;
+    add(group, box(TRAIN_WIDTH, bodyH, len - 0.3), [side, side, roof, roof, end, end], 0, BODY_BOTTOM + bodyH / 2, zStart - len / 2);
+    // Flat roof plate: its top face is exactly TRAIN_HEIGHT, the height the runner lands on.
+    add(group, box(TRAIN_WIDTH, ROOF_PLATE, len - 0.3), roof, 0, TRAIN_HEIGHT - ROOF_PLATE / 2, zStart - len / 2);
     [-len * 0.3, len * 0.3].forEach((dz) => {
       add(group, box(1.7, 0.3, 2), 0x23252b, 0, 0.4, zStart - len / 2 + dz);
       [-0.8, 0.8].forEach((x) => [-0.55, 0.55].forEach((wz) => {
@@ -118,18 +135,26 @@
     }
   });
 
+  /** Gold coin: a thick metallic disc with a raised rim and a rupee sign stamped on both faces. */
   const coinMaterials = () => once('coinMats', () => {
-    const face = new T.MeshBasicMaterial({
-      map: texture('coin', 64, 64, (g) => {
-        g.fillStyle = '#ffd21f';
-        g.fillRect(0, 0, 64, 64);
-        g.strokeStyle = '#b97b00';
-        g.lineWidth = 5;
-        g.beginPath(); g.arc(32, 32, 26, 0, 7); g.stroke();
-        label(g, '₹', 32, 34, 36, '#8a5a00');
-      })
+    const faceMap = texture('coin', 128, 128, (g) => {
+      const grad = g.createRadialGradient(54, 50, 6, 64, 64, 62);
+      grad.addColorStop(0, '#fff0a0'); grad.addColorStop(0.6, '#ffc61a'); grad.addColorStop(1, '#d99100');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 128, 128);
+      g.strokeStyle = '#a86a00';
+      g.lineWidth = 5;
+      g.beginPath(); g.arc(64, 64, 52, 0, 7); g.stroke();
+      g.fillStyle = '#ffe680';
+      g.beginPath(); g.arc(64, 64, 46, 0, 7); g.fill();
+      label(g, '₹', 64, 70, 76, '#b36b00');
+      label(g, '₹', 62, 68, 76, '#ffcf3a');
     });
-    return [new T.MeshBasicMaterial({ color: 0xe0a100 }), face, face];
+    const gold = { color: 0xffc928, specular: 0xfff3b0, shininess: 90, emissive: 0x4a2c00 };
+    return {
+      rim: new T.MeshPhongMaterial(gold),
+      face: new T.MeshPhongMaterial(Object.assign({}, gold, { map: faceMap, color: 0xffffff }))
+    };
   });
 
   function icon(text, color) {
@@ -145,18 +170,32 @@
     }));
   }
 
+  /**
+   * The one place a train is built. Starts at z = 0 (the face nearest the runner), extends towards -Z, is
+   * TRAIN_WIDTH wide and TRAIN_HEIGHT tall. To use a real .glb coach later, return a model with the same
+   * footprint from here; nothing else needs to change.
+   */
+  function createTrainMesh(type, len) {
+    const g = new T.Group();
+    const cars = type === 'local' ? 1 : Math.ceil(len / 14);
+    for (let i = 0; i < cars; i++) coach(g, type, -i * len / cars, len / cars);
+    return g;
+  }
+
   const BUILDERS = {
-    icf: (g, len) => { for (let z = 0; z > -len; z -= len / Math.ceil(len / 14)) coach(g, 'icf', z, len / Math.ceil(len / 14)); },
-    rajdhani: (g, len) => { for (let z = 0; z > -len; z -= len / Math.ceil(len / 14)) coach(g, 'rajdhani', z, len / Math.ceil(len / 14)); },
-    local: (g, len) => coach(g, 'local', 0, len),
+    icf: (g, len) => g.add(createTrainMesh('icf', len)),
+    rajdhani: (g, len) => g.add(createTrainMesh('rajdhani', len)),
+    vande: (g, len) => g.add(createTrainMesh('vande', len)),
+    local: (g, len) => g.add(createTrainMesh('local', len)),
     ramp: (g, len) => {
-      const slope = Math.hypot(len, ROOF);
-      const deck = add(g, box(2.05, 0.18, slope), 0xb5742f, 0, ROOF / 2 - 0.08, -len / 2);
-      deck.rotation.x = Math.atan2(ROOF, len);
+      // The top face of the deck follows y = ROOF * (distance / len), the same line game.js uses for the floor.
+      const slope = Math.hypot(len, ROOF), tilt = Math.atan2(ROOF, len), thick = 0.18;
+      const deck = add(g, box(2.05, thick, slope), 0xb5742f, 0, ROOF / 2 - thick / 2 / Math.cos(tilt), -len / 2);
+      deck.rotation.x = tilt;
       for (let i = 1; i < 8; i++) {
-        add(g, box(2.05, 0.07, 0.14), 0xffd23f, 0, ROOF * i / 8 + 0.04, -len * i / 8).rotation.x = deck.rotation.x;
+        add(g, box(2.05, 0.05, 0.14), 0xffd23f, 0, ROOF * i / 8 + 0.025, -len * i / 8).rotation.x = tilt;
       }
-      add(g, box(1.8, ROOF, 0.2), 0x5b4a3a, 0, ROOF / 2, -len + 0.15);
+      add(g, box(1.8, ROOF - 0.12, 0.2), 0x5b4a3a, 0, (ROOF - 0.12) / 2, -len + 0.15);
     },
     low: (g) => {
       add(g, box(2.1, 0.34, 0.2), stripes('a'), 0, 0.82, -0.1);
@@ -174,8 +213,12 @@
       add(g, box(0.18, 0.18, 0.18), once('lamp', () => new T.MeshBasicMaterial({ color: 0xff3b30 })), -1.08, 2.65, -0.1);
     },
     coin: (g) => {
-      const c = add(g, cyl(0.4, 0.4, 0.1, 18), coinMaterials());
-      c.rotation.x = Math.PI / 2;
+      const m = coinMaterials();
+      const body = add(g, cyl(0.4, 0.4, 0.14, 24), [m.rim, m.face, m.face]);
+      body.rotation.x = Math.PI / 2;
+      const ring = once('coinRim', () => new T.TorusGeometry(0.385, 0.05, 8, 28));
+      [-0.075, 0.075].forEach((z) => add(g, ring, m.rim, 0, 0, z));
+      g.scale.setScalar(1.05);
     },
     magnet: (g) => g.add(new T.Sprite(icon('U', '#e5383b'))),
     jetpack: (g) => g.add(new T.Sprite(icon('CHAI', '#a0602a'))),
@@ -351,5 +394,5 @@
     }
   }
 
-  window.World = { LANE, ROOF, build, scroll, acquire, release };
+  window.World = { LANE, ROOF, TRAIN_WIDTH, TRAIN_HEIGHT, createTrainMesh, build, scroll, acquire, release };
 })();

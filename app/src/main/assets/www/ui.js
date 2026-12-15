@@ -11,6 +11,34 @@
   let screen = 'loading';
   let vsTimer = 0, reviveTimer = 0, reviveLeft = 0, toastTimer = 0, hudAt = 0;
   let spinning = false, wheelAngle = 0;
+  let previewDef = null, idleToken = 0, starting = false;
+  const ML = window.ModelCharacterLoader;
+
+  /* ---------- 3D models load on demand: the character on screen plus whoever chases it ---------- */
+  function modelIds(def) {
+    const chasers = def.isPolice
+      ? window.CHARACTERS.filter((c) => !c.isPolice && (!ML || ML.canChase(c.id))).map((c) => c.id)
+      : window.CHARACTERS.filter((c) => c.isPolice).map((c) => c.id);
+    return [def.id].concat(chasers);
+  }
+
+  /** Resolves once the FBX files for def (and its chasers) are in memory, showing a small pill if it takes a moment. */
+  async function loadModels(def) {
+    if (!ML) return;
+    const ids = modelIds(def);
+    if (!ids.every((id) => ML.has(id) || ML.failed(id))) {
+      $('modelLoading').classList.remove('hidden');
+      try { await ML.ensure(ids); } catch (e) { console.warn(e); }
+      $('modelLoading').classList.add('hidden');
+    }
+    ML.trim(ids);
+  }
+
+  async function showIdle(def) {
+    const token = ++idleToken;
+    await loadModels(def);
+    if (token === idleToken && screen === 'menu') Game.idle(def);
+  }
   const img = (id) => CharacterArt.images[id];
 
   function show(name) {
@@ -20,7 +48,9 @@
     if (name === 'spin') visible.add('menu');
     SCREENS.forEach((s) => $(s).classList.toggle('hidden', !visible.has(s)));
     $('topbar').classList.toggle('hidden', !['menu', 'shop', 'spin'].includes(name));
-    if (name === 'menu') Game.idle(Store.selected());
+    $('menu').classList.toggle('previewing', name === 'menu' && !!previewDef);
+    if (name === 'menu') showIdle(previewDef || Store.selected());
+    else if (name !== 'spin') idleToken++;
     Platform.banner(['menu', 'shop', 'over', 'spin'].includes(name));
     refresh();
   }
@@ -105,6 +135,7 @@
       else if (unlocked) { tag.textContent = `Unlocked • ${duration(Store.timeLeft(def))} left`; tag.dataset.countdown = def.id; }
       else tag.textContent = '🔒 Locked';
 
+      card.appendChild(button('👁 View in 3D', 'blue', () => { previewDef = def; show('menu'); $('previewName').textContent = def.name + (unlocked ? '' : ' (locked)'); }));
       if (unlocked) {
         card.appendChild(button(selected ? '✓ Selected' : 'Select', 'blue', () => {
           Store.data.selected = def.id;
@@ -164,9 +195,13 @@
     }
   }
 
-  function startRun() {
+  async function startRun() {
+    if (starting) return;
+    starting = true;
+    previewDef = null;
     Store.refresh();
     const def = Store.selected();
+    try { await loadModels(def); } finally { starting = false; }
     const chase = hunters(def);
     $('vsTitle').textContent = def.isPolice ? 'REVERSE CHASE!' : 'CATCH ME IF YOU CAN!';
     $('vsPlayer').src = img(def.id).full;
@@ -337,7 +372,8 @@
     play: startRun,
     again: startRun,
     shop() { renderShop(); show('shop'); },
-    menu() { Store.refresh(); show('menu'); },
+    menu() { previewDef = null; Store.refresh(); show('menu'); },
+    endPreview() { previewDef = null; renderShop(); show('shop'); },
     buy: () => Platform.purchaseAdFree(),
     resetbuy: () => Platform.resetTestPurchase(),
     async daily() {
@@ -470,9 +506,9 @@
     }
     drawWheel();
     await CharacterArt.loadAll((p) => { $('loadBar').style.width = p * 50 + '%'; });
-    try {
-      if (window.ModelCharacterLoader) await ModelCharacterLoader.loadAll((p) => { $('loadBar').style.width = 50 + p * 50 + '%'; });
-    } catch (e) { console.warn('FBX characters unavailable, using procedural runners', e); }
+    // Only the selected character (and its chasers) load now; the rest load when picked or previewed.
+    try { await loadModels(Store.selected()); } catch (e) { console.warn('FBX characters unavailable, using procedural runners', e); }
+    $('loadBar').style.width = '100%';
     show('menu');
   })();
 })();
